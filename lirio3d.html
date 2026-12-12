@@ -1,0 +1,441 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Una florcito pa mi novia</title>
+<style>
+  * {
+    box-sizing: border-box;
+    margin: 0;
+    padding: 0;
+  }
+
+  body {
+    background-color: #050608;
+    height: 100vh;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    overflow: hidden;
+    font-family: 'Courier New', Courier, monospace;
+    user-select: none;
+  }
+
+  #lienzo-ascii {
+    font-size: 8.5px;
+    line-height: 8.5px;
+    letter-spacing: 1.5px;
+    white-space: pre;
+    cursor: grab;
+    transition: filter 0.4s ease;
+    text-align: center;
+  }
+
+  #lienzo-ascii:active {
+    cursor: grabbing;
+  }
+
+  #lienzo-ascii.brillando {
+    filter: drop-shadow(0 0 12px rgba(255, 60, 140, 0.85))
+            drop-shadow(0 0 30px rgba(255, 20, 147, 0.55));
+  }
+
+  .hud {
+    position: absolute;
+    bottom: 18px;
+    color: #8b9bb4;
+    font-size: 12px;
+    background: rgba(15, 20, 30, 0.75);
+    padding: 8px 16px;
+    border-radius: 20px;
+    border: 1px solid rgba(255, 112, 150, 0.25);
+    pointer-events: none;
+    letter-spacing: 0.5px;
+  }
+
+  .hud span {
+    color: #ff7096;
+    font-weight: bold;
+  }
+</style>
+</head>
+<body>
+
+<pre id="lienzo-ascii"></pre>
+
+<div class="hud" id="hud">
+  <span>Clic Izquierdo:</span> Encender/Apagar Brillo &nbsp;|&nbsp; <span>Clic Derecho + Arrastrar:</span> Rotar 3D
+</div>
+
+<script>
+  const lienzo = document.getElementById('lienzo-ascii');
+  
+  // Resolución de la matriz ASCII (alta densidad)
+  const ANCHO = 150;
+  const ALTO = 82;
+
+  // Caracteres ordenados de menor a mayor densidad visual
+  const DENSIDAD = " .`^\",:;Il!i><~+_-?][}{1)(|\\/tfjrxnuvczXYUJCLQ0OZmwqpdbkhao*#MW&8%B@$";
+
+  // Estado interactivo
+  let brillando = false;
+  let rotX = -0.38; // Inclinación inicial para apreciar el interior de la flor
+  let rotY = 0.25;
+  let arrastrandoDerecho = false;
+  let prevX = 0;
+  let prevY = 0;
+  let tiempo = 0;
+
+  // Pre-calcular la nube de puntos 3D de alta densidad del lirio
+  const puntosFlor = [];
+
+  function construirLirio3D() {
+    // 1. PÉTALOS Y SÉPALOS (6 en total en 2 capas)
+    for (let p = 0; p < 6; p++) {
+      const esCapaInterna = p % 2 === 0;
+      const anguloBase = (p * Math.PI) / 3;
+      const anchoMax = esCapaInterna ? 0.52 : 0.44;
+      const largoMax = esCapaInterna ? 2.35 : 2.25;
+      const curvaturaZ = esCapaInterna ? 0.85 : 1.05;
+
+      // Malla ultra densa por pétalo
+      for (let u = 0.04; u <= 1.0; u += 0.014) {
+        // Perfil del ancho del pétalo (estrecho en base, ancho en medio, punta afilada)
+        const perfilAncho = Math.sin(Math.pow(u, 0.72) * Math.PI) * anchoMax;
+        
+        for (let v = -1.0; v <= 1.0; v += 0.045) {
+          const r = u * largoMax;
+          // Curvatura en trompeta hacia afuera y caída elegante en las puntas
+          const apertura = Math.sin(u * Math.PI * 0.78) * 1.45 * curvaturaZ;
+          const altura = Math.cos(u * Math.PI * 0.65) * 1.35 - 0.3;
+
+          // Forma acanalada transversal del pétalo (nervadura central hundida/elevada)
+          const canal = Math.cos(v * Math.PI * 0.5) * 0.14 * Math.sin(u * Math.PI);
+          const phi = anguloBase + v * (perfilAncho / (r + 0.35));
+
+          const x = (apertura + canal) * Math.cos(phi);
+          const z = (apertura + canal) * Math.sin(phi);
+          const y = altura + Math.abs(v) * 0.08 * u;
+
+          // Asignar colores botánicos reales según la zona del pétalo
+          let tipo = 'petalo_rosa';
+          const distCentro = Math.abs(v);
+          
+          // Motas oscuras características del lirio oriental
+          const esMota = u > 0.22 && u < 0.72 && distCentro < 0.55 &&
+                         Math.sin(u * 48 + p) * Math.cos(v * 32) > 0.78;
+
+          if (u < 0.18) {
+            tipo = 'base_verde';
+          } else if (u < 0.30 || distCentro > 0.86 || u > 0.93) {
+            tipo = 'borde_blanco';
+          } else if (esMota) {
+            tipo = 'mota_oscura';
+          } else if (distCentro < 0.22) {
+            tipo = 'magenta_intenso';
+          }
+
+          // Vector normal aproximado para iluminación 3D
+          const nx = Math.cos(phi) * 0.6;
+          const ny = 0.7;
+          const nz = Math.sin(phi) * 0.6;
+
+          puntosFlor.push({ x, y, z, nx, ny, nz, tipo });
+        }
+      }
+    }
+
+    // 2. SEIS ESTAMBRES CON FILAMENTOS Y ANTERAS DE POLEN
+    for (let s = 0; s < 6; s++) {
+      const angulo = (s * Math.PI) / 3 + 0.26;
+      for (let t = 0; t <= 1.0; t += 0.018) {
+        const r = 0.15 + Math.sin(t * Math.PI * 0.6) * 0.55;
+        const y = -0.25 + t * 1.45;
+        const x = r * Math.cos(angulo);
+        const z = r * Math.sin(angulo);
+
+        puntosFlor.push({ x, y, z, nx: 0, ny: 1, nz: 0, tipo: 'filamento' });
+
+        // Antera cargada de polen naranja/dorado en la punta
+        if (t > 0.92) {
+          for (let ax = -0.09; ax <= 0.09; ax += 0.03) {
+            for (let ay = -0.04; ay <= 0.04; ay += 0.02) {
+              puntosFlor.push({
+                x: x + ax * Math.sin(angulo),
+                y: y + ay,
+                z: z - ax * Math.cos(angulo),
+                nx: 0, ny: 1, nz: 0,
+                tipo: 'polen'
+              });
+            }
+          }
+        }
+      }
+    }
+
+    // 3. PISTILO CENTRAL (MÁS LARGO Y CON ESTIGMA VERDE)
+    for (let t = 0; t <= 1.0; t += 0.015) {
+      const x = Math.sin(t * 1.2) * 0.12;
+      const z = Math.cos(t * 1.2) * 0.08;
+      const y = -0.25 + t * 1.72;
+      puntosFlor.push({ x, y, z, nx: 0, ny: 1, nz: 0, tipo: t > 0.93 ? 'estigma' : 'filamento' });
+    }
+
+    // 4. TALLO PRINCIPAL
+    for (let y = -0.35; y >= -2.6; y -= 0.025) {
+      const curvaX = Math.sin((y + 0.35) * 0.8) * 0.15;
+      for (let a = 0; a < Math.PI * 2; a += 0.45) {
+        const radio = 0.075;
+        puntosFlor.push({
+          x: curvaX + Math.cos(a) * radio,
+          y: y,
+          z: Math.sin(a) * radio,
+          nx: Math.cos(a), ny: 0, nz: Math.sin(a),
+          tipo: 'tallo'
+        });
+      }
+    }
+
+    // 5. HOJAS LANCEOLADAS EN EL TALLO
+    const hojasConfig = [
+      { yBase: -1.1, ang: 0.2, largo: 1.45 },
+      { yBase: -1.45, ang: 2.3, largo: 1.55 },
+      { yBase: -1.85, ang: 4.1, largo: 1.40 },
+      { yBase: -2.15, ang: 5.5, largo: 1.30 }
+    ];
+
+    hojasConfig.forEach(h => {
+      const curvaTallo = Math.sin((h.yBase + 0.35) * 0.8) * 0.15;
+      for (let u = 0; u <= 1.0; u += 0.02) {
+        const anchoHoja = Math.sin(u * Math.PI) * 0.28;
+        for (let v = -1.0; v <= 1.0; v += 0.12) {
+          const dist = u * h.largo;
+          const caida = -Math.pow(u, 1.8) * 0.55;
+          const lx = curvaTallo + dist * Math.cos(h.ang) - v * anchoHoja * Math.sin(h.ang);
+          const lz = dist * Math.sin(h.ang) + v * anchoHoja * Math.cos(h.ang);
+          const ly = h.yBase + caida + Math.abs(v) * 0.04;
+
+          puntosFlor.push({
+            x: lx, y: ly, z: lz,
+            nx: 0, ny: 1, nz: 0,
+            tipo: 'hoja'
+          });
+        }
+      }
+    });
+  }
+
+  // Paleta de colores RGB según el tipo de tejido y el estado de brillo
+  function obtenerColorRGB(tipo, luz, pulso) {
+    let r = 255, g = 100, b = 150;
+
+    switch (tipo) {
+      case 'base_verde':
+        r = 140; g = 230; b = 90;
+        break;
+      case 'borde_blanco':
+        r = 255; g = 230; b = 240;
+        break;
+      case 'petalo_rosa':
+        r = 255; g = 95; b = 155;
+        break;
+      case 'magenta_intenso':
+        r = 235; g = 25; b = 105;
+        break;
+      case 'mota_oscura':
+        r = 95; g = 10; b = 40;
+        break;
+      case 'filamento':
+        r = 210; g = 245; b = 195;
+        break;
+      case 'polen':
+        r = 255; g = 175; b = 10;
+        break;
+      case 'estigma':
+        r = 120; g = 235; b = 60;
+        break;
+      case 'tallo':
+        r = 45; g = 135; b = 80;
+        break;
+      case 'hoja':
+        r = 60; g = 165; b = 95;
+        break;
+    }
+
+    // Aplicar sombreado 3D
+    let factorLuz = 0.35 + luz * 0.75;
+
+    // Si está encendido con clic izquierdo, intensificar luminiscencia
+    if (brillando) {
+      factorLuz += 0.45 + pulso * 0.25;
+      if (tipo === 'polen' || tipo === 'base_verde' || tipo === 'borde_blanco') {
+        r = Math.min(255, r + 50);
+        g = Math.min(255, g + 50);
+        b = Math.min(255, b + 50);
+      }
+    }
+
+    r = Math.min(255, Math.max(15, Math.floor(r * factorLuz)));
+    g = Math.min(255, Math.max(15, Math.floor(g * factorLuz)));
+    b = Math.min(255, Math.max(15, Math.floor(b * factorLuz)));
+
+    return `rgb(${r},${g},${b})`;
+  }
+
+  // Motor de renderizado por cuadro (Z-buffer + proyección 3D -> ASCII)
+  function renderizar() {
+    tiempo += 0.05;
+    const pulso = Math.sin(tiempo * 2.5) * 0.5 + 0.5;
+
+    // Suave flotación automática cuando no se está arrastrando
+    if (!arrastrandoDerecho) {
+      rotY += 0.006;
+    }
+
+    const zBuffer = new Float32Array(ANCHO * ALTO).fill(-Infinity);
+    const charBuffer = new Array(ANCHO * ALTO).fill(' ');
+    const colorBuffer = new Array(ANCHO * ALTO).fill('');
+
+    const cosX = Math.cos(rotX), sinX = Math.sin(rotX);
+    const cosY = Math.cos(rotY), sinY = Math.sin(rotY);
+
+    // Dirección de la luz 3D
+    const lx = 0.4, ly = 0.8, lz = -0.6;
+
+    for (let i = 0; i < puntosFlor.length; i++) {
+      const p = puntosFlor[i];
+
+      // Rotación alrededor del eje Y (horizontal)
+      const x1 = p.x * cosY - p.z * sinY;
+      const z1 = p.z * cosY + p.x * sinY;
+
+      // Rotación alrededor del eje X (vertical)
+      const y2 = p.y * cosX - z1 * sinX;
+      const z2 = z1 * cosX + p.y * sinX;
+
+      // Proyección en perspectiva
+      const distanciaCamara = 5.2;
+      const ooz = 1 / (distanciaCamara + z2);
+
+      // Escala ajustada a la proporción de caracteres de fuente monoespaciada
+      const xp = Math.floor(ANCHO / 2 + x1 * ooz * 135);
+      const yp = Math.floor(ALTO / 2 - y2 * ooz * 72 - 4);
+      if (xp >= 0 && xp < ANCHO && yp >= 0 && yp < ALTO) {
+        const idx = yp * ANCHO + xp;
+        if (ooz > zBuffer[idx]) {
+          zBuffer[idx] = ooz;
+
+          // Calcular iluminación del punto rotado
+          const nx1 = p.nx * cosY - p.nz * sinY;
+          const nz1 = p.nz * cosY + p.nx * sinY;
+          const ny2 = p.ny * cosX - nz1 * sinX;
+          const nz2 = nz1 * cosX + p.ny * sinX;
+
+          let iluminacion = Math.max(0, nx1 * lx + ny2 * ly + nz2 * lz);
+          // Añadir profundidad al brillo
+          iluminacion = Math.min(1, iluminacion * 0.7 + (ooz * 1.4));
+
+          if (brillando) {
+            iluminacion = Math.min(1, iluminacion + 0.35 + pulso * 0.15);
+          }
+
+          const charIdx = Math.min(
+            DENSIDAD.length - 1,
+            Math.max(1, Math.floor(iluminacion * (DENSIDAD.length - 1)))
+          );
+
+          charBuffer[idx] = DENSIDAD[charIdx];
+          colorBuffer[idx] = obtenerColorRGB(p.tipo, iluminacion, pulso);
+        }
+      }
+    }
+
+    // Construir el HTML optimizado agrupando caracteres consecutivos del mismo color
+    let htmlSalida = '';
+    for (let y = 0; y < ALTO; y++) {
+      let colorActual = '';
+      for (let x = 0; x < ANCHO; x++) {
+        const idx = y * ANCHO + x;
+        const ch = charBuffer[idx];
+        const col = colorBuffer[idx];
+
+        if (ch === ' ') {
+          if (colorActual !== '') {
+            htmlSalida += '</span>';
+            colorActual = '';
+          }
+          htmlSalida += ' ';
+        } else {
+          if (col !== colorActual) {
+            if (colorActual !== '') htmlSalida += '</span>';
+            htmlSalida += `<span style="color:${col}">`;
+            colorActual = col;
+          }
+          htmlSalida += ch;
+        }
+      }
+      if (colorActual !== '') htmlSalida += '</span>';
+      htmlSalida += '\n';
+    }
+
+    lienzo.innerHTML = htmlSalida;
+    requestAnimationFrame(renderizar);
+  }
+
+  // --- CONTROLES DE RATÓN ---
+
+  // 1. Clic Izquierdo: Alternar el brillo luminiscente
+  lienzo.addEventListener('click', (e) => {
+    if (e.button === 0) {
+      brillando = !brillando;
+      lienzo.classList.toggle('brillando', brillando);
+    }
+  });
+
+  // 2. Evitar que salga el menú contextual al usar clic derecho
+  lienzo.addEventListener('contextmenu', (e) => {
+    e.preventDefault();
+  });
+
+  // 3. Clic Derecho presionado: Iniciar rotación 3D
+  window.addEventListener('mousedown', (e) => {
+    if (e.button === 2) {
+      arrastrandoDerecho = true;
+      prevX = e.clientX;
+      prevY = e.clientY;
+    }
+  });
+
+  // 4. Mover el ratón mientras se mantiene el clic derecho: Cambiar ángulos
+  window.addEventListener('mousemove', (e) => {
+    if (arrastrandoDerecho) {
+      const deltaX = e.clientX - prevX;
+      const deltaY = e.clientY - prevY;
+
+      rotY += deltaX * 0.012;
+      rotX += deltaY * 0.012;
+
+      // Limitar inclinación vertical para no invertir la cámara por completo
+      rotX = Math.max(-1.4, Math.min(1.4, rotX));
+
+      prevX = e.clientX;
+      prevY = e.clientY;
+    }
+  });
+
+  // 5. Soltar clic derecho
+  window.addEventListener('mouseup', (e) => {
+    if (e.button === 2) {
+      arrastrandoDerecho = false;
+    }
+  });
+
+  // Iniciar geometría y bucle 3D
+  construirLirio3D();
+  renderizar();
+</script>
+
+</body>
+</html>
